@@ -1,5 +1,7 @@
 # Human-Centric and Equitable Urban Sensing through Agentic LLM Coordination
 
+🌐 **Project Page**: https://guoxs.github.io/MAPUS-Public/
+
 Official code release for **MAPUS** — a human-centric, equity-aware multi-agent framework for participatory urban sensing.
 
 ![MAPUS insight](paper/figs/figure1.png)
