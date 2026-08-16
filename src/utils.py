@@ -134,7 +134,11 @@ def get_land_attr_info(
     if crime_file_path and os.path.exists(crime_file_path):
         crime_raw = pd.read_csv(crime_file_path)
         crime_metric_col = None
-        for candidate in ("risk_score", "crime_count"):
+        # ``risk_score`` measures average per-crime severity, so it discards
+        # crime frequency and makes nearly every non-empty aggregated grid look
+        # high risk.  Use total incidents for the high-crime spatial score;
+        # retain risk_score only for legacy files without crime_count.
+        for candidate in ("crime_count", "risk_score"):
             if candidate in crime_raw.columns:
                 crime_metric_col = candidate
                 break

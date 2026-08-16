@@ -1,10 +1,10 @@
-# Human-Centric and Equitable Urban Sensing through Agentic LLM Coordination
+# Coordinating Participatory Sensing in Cities with Large Language Model Agents
 
-🌐 **Project Page**: https://guoxs.github.io/MAPUS-Public/
+🌐 **Project Page**: https://guoxs.github.io/CoSense/
 
-Official code release for **MAPUS** — a human-centric, equity-aware multi-agent framework for participatory urban sensing.
+Official code release for **CoSense** — a coordination framework powered by large language model agents for participatory sensing in cities.
 
-![MAPUS insight](paper/figs/figure1.png)
+![CoSense insight](paper/figs/figure1.png)
 
 ## Installation
 
@@ -12,18 +12,18 @@ Official code release for **MAPUS** — a human-centric, equity-aware multi-agen
 
 - Python 3.10+
 - [Conda](https://docs.conda.io/en/latest/) (recommended)
-- An OpenAI-compatible LLM API endpoint (required for MAPUS and SingleLLM baselines)
+- An OpenAI-compatible LLM API endpoint (required for CoSense and SingleLLM baselines)
 
 ### Setup
 
 ```bash
 # Clone the repository
 git clone <repo-url>
-cd MAPUS-Public
+cd CoSense
 
 # Create and activate the conda environment
 conda env create -f environment.yml
-conda activate mapus
+conda activate cosense
 ```
 
 ### Environment variables
@@ -31,9 +31,9 @@ conda activate mapus
 Create a `.env` file in the project root (or export the variables in your shell):
 
 ```bash
-MAPUS_API_KEY=your-api-key
-MAPUS_BASE_URL=https://your-openai-compatible-endpoint/v1
-MAPUS_MODEL=gpt-4.1-mini-2025-04-14
+CoSense_API_KEY=your-api-key
+CoSense_BASE_URL=https://your-openai-compatible-endpoint/v1
+CoSense_MODEL=gpt-4.1-mini-2025-04-14
 ```
 
 For `datasets/scripts/get_area_economic_index.py`, also set:
@@ -46,7 +46,7 @@ GOOGLE_MAPS_API_KEY=your-google-maps-api-key
 
 ## Datasets
 
-MAPUS is evaluated on five cities. Each city corresponds to a folder under `datasets/`:
+CoSense is evaluated on five cities. Each city corresponds to a folder under `datasets/`:
 
 | City | Folder | Data source |
 |------|--------|-------------|
@@ -85,7 +85,7 @@ datasets/{dataset_name}/
 
 Due to size limits, the following files are **not** included in this repository and must be downloaded from Google Drive:
 
-**[MAPUS-Datasets on Google Drive](https://drive.google.com/drive/folders/1Im_PGhRydY-eGS9HDvvhxCyKSuyNVxOZ?usp=sharing)**
+**[CoSense-Datasets on Google Drive](https://drive.google.com/drive/folders/1Im_PGhRydY-eGS9HDvvhxCyKSuyNVxOZ?usp=sharing)**
 
 | Google Drive folder | Repo folder | Files to place |
 |---------------------|-------------|----------------|
@@ -128,17 +128,17 @@ python datasets/scripts/process_crime_data.py --dataset citibike_nyc
 
 | Script | Description |
 |--------|-------------|
-| `main.py` | Main entry point for MAPUS. Supports `single` (one problem) and `batch` (sequential multi-problem runs with shared selection history). |
+| `main.py` | Main entry point for CoSense. Supports `single` (one problem) and `batch` (sequential multi-problem runs with shared selection history). |
 | `baselines_comparison.py` | Runs classical baselines (RN, TVPG, TCPG, MSA, MSAGI, GraphDP, TradMAPUS (MAS) ) and optionally SingleLLM across datasets and problem scales. |
 | `test_problem_sampler.py` | Validates problem sampling across all five datasets and problem sizes. |
 
-#### MAPUS — single problem
+#### CoSense — single problem
 
 ```bash
 python scripts/main.py single --dataset T-Drive --size medium --test-id 0
 ```
 
-#### MAPUS — batch run
+#### CoSense — batch run
 
 ```bash
 python scripts/main.py batch --dataset T-Drive --size medium --problem-num 10
@@ -146,7 +146,7 @@ python scripts/main.py batch --dataset T-Drive --size medium --problem-num 10
 
 #### Dynamic instruction scenarios
 
-MAPUS supports runtime disturbances via `--instruction` and `--instruction-value` (see `INSTRUCTIONS` in `src/config.py`):
+CoSense supports runtime disturbances via `--instruction` and `--instruction-value` (see `INSTRUCTIONS` in `src/config.py`):
 
 ```bash
 # Blocked areas
@@ -179,7 +179,7 @@ These scripts wrap `scripts/main.py batch` for paper-scale experiment sweeps:
 
 | Script | Description |
 |--------|-------------|
-| `exps.sh` | Main MAPUS experiment runner across datasets, sizes, and instruction scenarios. |
+| `exps.sh` | Main CoSense experiment runner across datasets, sizes, and instruction scenarios. |
 | `exps_area_blocked.sh` | Blocked-area disturbance experiments with per-problem, per-size instruction values. |
 | `exps_priority_area.sh` | Priority sensing area experiments with per-problem, per-size instruction values. |
 | `exps_mid_path_visiting.sh` | Mid-path visiting constraints (worker-specific mandatory cells). |
@@ -191,11 +191,11 @@ These scripts wrap `scripts/main.py batch` for paper-scale experiment sweeps:
 
 Experiment logs and results are written under `outputs/`. The layout depends on the method:
 
-### `outputs/llm_agents/` — MAPUS runs
+### `outputs/llm_agents/` — CoSense runs
 
 ```
 outputs/llm_agents/{dataset}/{size}/{model}/{instruction_type}/
-├── MAPUS.log                      # Top-level run log
+├── CoSense.log                      # Top-level run log
 ├── batch_summary.json             # Aggregated metrics across all problems in the batch
 ├── selection_history.json         # Fairness-aware selection counts per worker
 ├── batch_memory.json              # Cross-problem strategy memory (if enabled)
@@ -231,8 +231,8 @@ Key fields in `result.json` include coverage metrics (covered cells, entropy, ob
 ## Project structure
 
 ```
-MAPUS-Public/
-├── src/                  # Core MAPUS implementation (agents, baselines, config)
+CoSense/
+├── src/                  # Core CoSense implementation (agents, baselines, config)
 ├── scripts/              # Python entry points
 ├── bash/                 # Batch experiment shell scripts
 ├── datasets/             # City datasets and preprocessing scripts
@@ -245,8 +245,8 @@ MAPUS-Public/
 If you use this code, please cite our paper:
 
 ```bibtex
-@article{mapus2026,
-  title={Human-Centric and Equitable Urban Sensing through Agentic LLM Coordination},
+@article{cosense2026,
+  title={Coordinating Participatory Sensing in Cities with Large Language Model Agents},
   author={Xusen Guo, Mingxing Peng, Jun Ma, Long Chen, Yuxuan Liang},
   journal={},
   year={2026}
