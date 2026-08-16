@@ -1,5 +1,5 @@
-# MAPUS Paper Website
+# CoSense Paper Website
 
 This is a self-contained static website for the paper:
 
-> Human-Centric and Equitable Urban Sensing through Agentic LLM Coordination
+> Coordinating Participatory Sensing in Cities with Large Language Model Agents
