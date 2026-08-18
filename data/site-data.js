@@ -4,7 +4,7 @@ window.MAPUS_DEMO_DATA = {
     { key: 'mid_path_visiting', label: 'Mid-path Visiting' },
     { key: 'priority_area', label: 'Priority Area' },
     { key: 'high-crime', label: 'High-crime Sensing' },
-    { key: 'land-use', label: 'Land-use Target' },
-    { key: 'low-economic', label: 'Low-economic Area' },
+    { key: 'land-use', label: 'Vegetation Area Sensing' },
+    { key: 'low-economic', label: 'Low Economic Sensing' },
   ],
 };

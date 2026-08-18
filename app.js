@@ -1,60 +1,54 @@
 const demoData = window.MAPUS_DEMO_DATA;
 const fallbackLogData = window.MAPUS_LOG_FALLBACK || {};
 
-let activeScenario = 0;
+const TIME_MIN = 0;
+const TIME_MAX = 15;
+const HIGHLIGHT_COLORS = ["#d1495b", "#1769aa", "#00866f", "#a25ddc", "#c27114", "#3d6fcb"];
+
+let activeScenario = null;
 let activeLogType = "coordinator";
-let selectedParticipantByScenario = {};
-let playbackStep = -1;
+let playbackTime = TIME_MIN;
+let replayPhase = "overview";
 let playbackTimer = null;
 let renderVersion = 0;
 let logRenderVersion = 0;
+let currentScene = null;
+let gridInfoPromise = null;
+let overviewPromise = null;
 
 const resultCache = {};
-let gridInfoPromise = null;
 const logSourceCache = {};
 const logTextCache = {};
 
 const scenarioDetails = {
   area_blocked: {
-    participant: "3686-20080208",
-    description: "Avoid newly blocked cells while preserving a useful sensing route.",
-    legendText: "blocked cell",
-    legendStyle: "filled",
+    description: "Cells [2, 15] and [13, 7] are blocked; reroute around them.",
+    legendText: "blocked cells",
     legendColor: "#E84A5F",
   },
   mid_path_visiting: {
-    participant: "6011-20080208",
-    description: "Modify the route so the participant visits required intermediate cells.",
-    legendText: "required visit",
-    legendStyle: "filled",
+    description: "P6011 must pass through [6, 14] and [8, 14].",
+    legendText: "required visit cells",
     legendColor: "#FF8C00",
   },
   priority_area: {
-    participant: "9657-20080208",
-    description: "Steer sensing effort toward the specified priority cells.",
-    legendText: "priority cell",
-    legendStyle: "filled",
+    description: "Increase sensing in cells [5, 10] and [11, 2].",
+    legendText: "priority cells",
     legendColor: "#00A087",
   },
   "high-crime": {
-    participant: "10102-20080206",
-    description: "Shift the sensing plan toward high-crime data collection.",
+    description: "Increase sensing in high-crime areas.",
     legendText: "high-crime target cells",
-    legendStyle: "filled",
     legendColor: "#9C2C3A",
   },
   "land-use": {
-    participant: "6547-20080208",
-    description: "Collect observations from the requested land-use category.",
+    description: "Increase sensing in high-vegetation areas.",
     legendText: "vegetation target cells",
-    legendStyle: "filled",
     legendColor: "#5A8F29",
   },
   "low-economic": {
-    participant: "2131-20080206",
-    description: "Prioritize sensing for the low-economic data category.",
+    description: "Increase sensing in low-economic areas.",
     legendText: "low-economic target cells",
-    legendStyle: "filled",
     legendColor: "#6D5BD0",
   },
 };
@@ -74,43 +68,6 @@ function $(selector) {
 
 function displayParticipantId(workerId) {
   return String(workerId || "").replace(/-\d{8}$/, "");
-}
-
-function getScenario() {
-  return demoData.scenarios[activeScenario];
-}
-
-function getTargetInfo(result, gridInfo, scenario) {
-  const config = result?.config || {};
-  const value = config.instruction_value;
-  const gridType = scenario.key.replaceAll("-", "_");
-  const gridEntry = gridInfo.find((entry) => entry.type === gridType);
-  const targets = (gridEntry?.position || [])
-    .filter((cell) => Array.isArray(cell) && cell.length >= 2)
-    .map(([x, y]) => [Number(x), Number(y)]);
-  const valueDescription = Array.isArray(value)
-    ? value
-        .map((item) => (typeof item === "object" && !Array.isArray(item) ? `${item.type}${item.value !== undefined ? `: ${item.value}` : ""}` : ""))
-        .filter(Boolean)
-        .join(", ")
-    : "";
-
-  return {
-    type: config.instruction_type || "requirement update",
-    gridType,
-    targets,
-    displayTargets: targets,
-    description: targets.length
-      ? `${targets.length} highlighted grid cell${targets.length === 1 ? "" : "s"}`
-      : valueDescription || "specified sensing data",
-  };
-}
-
-function getParticipantIds(result) {
-  const baseline = Object.keys(result?.baseline?.worker_paths || {});
-  const adapted = Object.keys(result?.agent_result?.worker_paths || {});
-  const comparable = adapted.filter((workerId) => baseline.includes(workerId));
-  return (comparable.length ? comparable : [...new Set([...adapted, ...baseline])]).sort((a, b) => a.localeCompare(b));
 }
 
 async function fetchJson(path) {
@@ -143,47 +100,224 @@ async function getScenarioResult(scenario) {
     throw new Error(`Baseline problem id does not match ${scenario.key}`);
   }
 
-  const result = { ...refinementResult, baseline: baselineRun.baseline, gridInfo };
+  const result = { ...refinementResult, baseline: baselineRun.agent_result, gridInfo };
   resultCache[scenario.key] = result;
   return result;
+}
+
+function getOverview() {
+  if (!overviewPromise) {
+    const source = sourceByScenario.area_blocked;
+    overviewPromise = fetchJson(`data/baseline/${encodeURIComponent(source.baselineRun)}/result.json`);
+  }
+  return overviewPromise;
+}
+
+function getTargetInfo(result, scenario) {
+  const gridType = scenario.key.replaceAll("-", "_");
+  const entry = result.gridInfo?.find((item) => item.type === gridType);
+  const targets = (entry?.position || [])
+    .filter((cell) => Array.isArray(cell) && cell.length >= 2)
+    .map(([x, y]) => [Number(x), Number(y)]);
+  return { gridType, targets };
+}
+
+function makeTimeMap(path) {
+  return new Map(path.map(([x, y, time]) => [time, [x, y, time]]));
+}
+
+const FIXED_HIGHLIGHT_PARTICIPANTS = {
+  mid_path_visiting: "6011-20080208",
+};
+
+function countTargetVisits(path, targetCells) {
+  const targetSet = new Set(targetCells.map(([x, y]) => `${x},${y}`));
+  return path.reduce((count, [x, y]) => count + Number(targetSet.has(`${x},${y}`)), 0);
+}
+
+function getSelectionRule(gridType) {
+  if (gridType === "area_blocked") {
+    return {
+      label: "baseline visits blocked cells → refined route avoids them",
+      matches: (item) => item.baselineHits > 0 && item.refinedHits === 0,
+      rank: (item) => item.baselineHits * 100 + item.score,
+    };
+  }
+  if (gridType === "high_crime") {
+    return {
+      label: "refined route increases high-crime target visits",
+      matches: (item) => item.refinedHits > item.baselineHits,
+      rank: (item) => (item.refinedHits - item.baselineHits) * 100 + item.score,
+    };
+  }
+  if (gridType === "mid_path_visiting") {
+    return {
+      label: "specified participant P6011 increases required-cell visits",
+      matches: (item) => item.workerId === FIXED_HIGHLIGHT_PARTICIPANTS.mid_path_visiting && item.refinedHits > item.baselineHits,
+      rank: (item) => (item.refinedHits - item.baselineHits) * 100 + item.score,
+    };
+  }
+  return {
+    label: "refined route increases target-cell visits",
+    matches: (item) => item.refinedHits > item.baselineHits,
+    rank: (item) => (item.refinedHits - item.baselineHits) * 100 + item.score,
+  };
+}
+
+function comparePopulations(baselinePaths, refinedPaths, targetInfo) {
+  const baselineIds = Object.keys(baselinePaths);
+  const refinedIds = Object.keys(refinedPaths);
+  const refinedSet = new Set(refinedIds);
+  const baselineSet = new Set(baselineIds);
+  const commonIds = baselineIds.filter((id) => refinedSet.has(id));
+  const baselineOnly = baselineIds.filter((id) => !refinedSet.has(id));
+  const refinedOnly = refinedIds.filter((id) => !baselineSet.has(id));
+  const selectionRule = getSelectionRule(targetInfo.gridType);
+  const comparisons = commonIds.map((workerId) => {
+    const baselinePath = baselinePaths[workerId];
+    const refinedPath = refinedPaths[workerId];
+    const baselineByTime = makeTimeMap(baselinePath);
+    const refinedByTime = makeTimeMap(refinedPath);
+    const sharedTimes = [...baselineByTime.keys()].filter((time) => refinedByTime.has(time)).sort((a, b) => a - b);
+    const changed = sharedTimes.filter((time) => {
+      const [bx, by] = baselineByTime.get(time);
+      const [rx, ry] = refinedByTime.get(time);
+      return bx !== rx || by !== ry;
+    });
+    const distances = changed.map((time) => {
+      const [bx, by] = baselineByTime.get(time);
+      const [rx, ry] = refinedByTime.get(time);
+      return Math.abs(bx - rx) + Math.abs(by - ry);
+    });
+    const changedRatio = sharedTimes.length ? changed.length / sharedTimes.length : 0;
+    const meanDistance = distances.length ? distances.reduce((sum, distance) => sum + distance, 0) / distances.length / 30 : 0;
+    return {
+      workerId,
+      changedSteps: changed.length,
+      firstChangedTime: changed[0] ?? null,
+      baselineHits: countTargetVisits(baselinePath, targetInfo.targets),
+      refinedHits: countTargetVisits(refinedPath, targetInfo.targets),
+      score: changedRatio * 0.7 + meanDistance * 0.3,
+      composition: "shared",
+    };
+  });
+  baselineOnly.forEach((workerId) => comparisons.push({
+    workerId,
+    changedSteps: 0,
+    firstChangedTime: null,
+    baselineHits: countTargetVisits(baselinePaths[workerId], targetInfo.targets),
+    refinedHits: 0,
+    score: 0,
+    composition: "baseline-only",
+  }));
+  refinedOnly.forEach((workerId) => comparisons.push({
+    workerId,
+    changedSteps: 0,
+    firstChangedTime: null,
+    baselineHits: 0,
+    refinedHits: countTargetVisits(refinedPaths[workerId], targetInfo.targets),
+    score: 0,
+    composition: "refined-only",
+  }));
+
+  const significant = comparisons
+    .filter((item) => selectionRule.matches(item))
+    .sort((a, b) => selectionRule.rank(b) - selectionRule.rank(a) || b.score - a.score || a.workerId.localeCompare(b.workerId))
+    .slice(0, 6)
+    .map((item, index) => ({ ...item, color: HIGHLIGHT_COLORS[index] }));
+  return { baselineIds, refinedIds, commonIds, baselineOnly, refinedOnly, significant, selectionRule };
 }
 
 function renderScenarioList() {
   const list = $("#scenarioList");
   list.innerHTML = "";
-  demoData.scenarios.forEach((scenario, index) => {
+  demoData.scenarios.forEach((scenario) => {
     const button = document.createElement("button");
-    button.className = `scenario-button${index === activeScenario ? " active" : ""}`;
+    const active = activeScenario?.key === scenario.key;
+    button.className = `scenario-button${active ? " active" : ""}`;
     button.type = "button";
-    button.setAttribute("aria-pressed", String(index === activeScenario));
+    button.setAttribute("aria-pressed", String(active));
+    button.setAttribute("aria-label", `${scenario.label}: ${scenarioDetails[scenario.key].description}`);
+    button.title = scenarioDetails[scenario.key].description;
     button.innerHTML = `<strong>${scenario.label}</strong>`;
-    button.addEventListener("click", () => {
-      activeScenario = index;
-      playbackStep = -1;
-      stopPlayback();
-      renderDemo();
-    });
+    button.addEventListener("click", () => selectScenario(scenario));
     list.appendChild(button);
   });
 }
 
-async function renderDemo() {
-  const scenario = getScenario();
-  const details = scenarioDetails[scenario.key];
+async function renderOverview() {
   const version = ++renderVersion;
+  activeScenario = null;
+  currentScene = null;
   renderScenarioList();
+  $("#scenarioTitle").textContent = "Baseline route generation";
+  $("#scenarioSubtitle").textContent = "All baseline participant trajectories unfold over global time. Select a requirement to start the refined replay.";
+  $("#scenarioLegend").hidden = true;
+  $("#refinedMapTitle").textContent = "Select a requirement";
+  $("#defaultTrajectory").textContent = "Loading baseline trajectories…";
+  $("#instructionTrajectory").textContent = "Waiting for a requirement…";
+  $("#eventList").innerHTML = "";
+  $("#logViewer").textContent = "Select a requirement to load a supporting trace.";
+  $("#logMeta").textContent = "The highlighted routes will be chosen automatically from observed path differences.";
+
+  try {
+    const baselineRun = await getOverview();
+    if (version !== renderVersion) return;
+    currentScene = {
+      mode: "overview",
+      baselinePaths: baselineRun.agent_result.worker_paths,
+      refinedPaths: {},
+      population: null,
+      targetInfo: { targets: [], gridType: "" },
+    };
+    playbackTime = TIME_MAX;
+    replayPhase = "overview";
+    renderPopulationScene();
+    stopPlayback();
+  } catch (error) {
+    if (version !== renderVersion) return;
+    $("#defaultTrajectory").textContent = "Baseline trajectories unavailable.";
+    console.error(error);
+  }
+}
+
+async function selectScenario(scenario) {
+  stopPlayback();
+  const version = ++renderVersion;
+  activeScenario = scenario;
+  currentScene = null;
+  playbackTime = TIME_MIN;
+  replayPhase = "baseline";
+  renderScenarioList();
+  const details = scenarioDetails[scenario.key];
   $("#scenarioTitle").textContent = scenario.label;
-  $("#scenarioSubtitle").textContent = details?.description || "Loading interactive case…";
+  $("#scenarioSubtitle").textContent = details.description;
   renderScenarioLegend(details);
-  $("#defaultTrajectory").textContent = "Loading trajectory…";
-  $("#instructionTrajectory").textContent = "Loading trajectory…";
+  $("#scenarioLegend").hidden = false;
+  $("#refinedMapTitle").textContent = "All refined trajectories";
+  $("#defaultTrajectory").textContent = "Loading baseline trajectories…";
+  $("#instructionTrajectory").textContent = "Loading target cells and refined trajectories…";
   $("#eventList").innerHTML = "";
 
   try {
     const result = await getScenarioResult(scenario);
     if (version !== renderVersion) return;
-    renderCase(result, scenario, details);
-    renderLogs(result, scenario, details);
+    const baselinePaths = result.baseline.worker_paths || {};
+    const refinedPaths = result.agent_result?.worker_paths || {};
+    const targetInfo = getTargetInfo(result, scenario);
+    const population = comparePopulations(baselinePaths, refinedPaths, targetInfo);
+    currentScene = {
+      mode: "scenario",
+      scenario,
+      result,
+      baselinePaths,
+      refinedPaths,
+      population,
+      targetInfo,
+    };
+    renderPopulationScene();
+    renderLogs(result, scenario, population.significant[0]?.workerId);
+    startPlayback();
   } catch (error) {
     if (version !== renderVersion) return;
     $("#scenarioSubtitle").textContent = "This case data could not be loaded.";
@@ -195,174 +329,191 @@ async function renderDemo() {
 
 function renderScenarioLegend(details) {
   const legend = $("#scenarioLegend");
-  if (!legend || !details) return;
-  const isOutline = details.legendStyle === "outline";
-  legend.innerHTML = `<span class="scenario-legend-box${isOutline ? " outline" : ""}" style="${isOutline ? `border-color: ${details.legendColor}` : `background: ${details.legendColor}`}"></span><span>${details.legendText}</span>`;
+  legend.innerHTML = `<span class="scenario-legend-box" style="background: ${details.legendColor}"></span><span>${details.legendText}</span>`;
   legend.setAttribute("aria-label", details.legendText);
 }
 
-function renderCase(result, scenario, details) {
-  const participantIds = getParticipantIds(result);
-  const preferredId = selectedParticipantByScenario[scenario.key] || details?.participant;
-  const selectedId = participantIds.includes(preferredId) ? preferredId : participantIds[0] || "";
-  selectedParticipantByScenario[scenario.key] = selectedId;
-  renderParticipantSelect(participantIds, selectedId, details?.participant);
+function renderPopulationScene() {
+  if (!currentScene) return;
+  const isOverview = currentScene.mode === "overview";
+  const { baselinePaths, refinedPaths, population, targetInfo } = currentScene;
+  const baselineCount = Object.keys(baselinePaths).length;
+  const refinedCount = Object.keys(refinedPaths).length;
+  const significantById = new Map((population?.significant || []).map((item) => [item.workerId, item]));
+  const displayedHighlights = isOverview ? new Map() : significantById;
+  const isReplayPhase = replayPhase === "baseline";
+  const baselineDisplayTime = isOverview || isReplayPhase ? playbackTime : TIME_MAX;
+  const refinedDisplayTime = isReplayPhase ? playbackTime : TIME_MAX;
+  $("#routeProgress").value = String(playbackTime);
+  $("#routeProgressLabel").textContent = `Time ${playbackTime} / ${TIME_MAX}`;
+  $("#defaultMetrics").textContent = `${baselineCount} baseline routes`;
+  $("#instructionMetrics").textContent = isOverview ? "Awaiting requirement" : `${refinedCount} refined routes`;
+  $("#defaultTrajectory").innerHTML = createPopulationSvg(
+    baselinePaths,
+    targetInfo,
+    "baseline",
+    displayedHighlights,
+    !isOverview,
+    baselineDisplayTime,
+    "highlights",
+  );
+  $("#instructionTrajectory").classList.toggle("empty", isOverview);
+  $("#instructionTrajectory").innerHTML = isOverview
+    ? createEmptyGridSvg()
+    : createPopulationSvg(refinedPaths, targetInfo, "refined", displayedHighlights, true, refinedDisplayTime, "all");
 
-  const baselinePath = result?.baseline?.worker_paths?.[selectedId] || [];
-  const adaptedPath = result?.agent_result?.worker_paths?.[selectedId] || [];
-  const routeLength = Math.max(baselinePath.length, adaptedPath.length, 1);
-  const progress = $("#routeProgress");
-  progress.max = String(routeLength - 1);
-  progress.value = String(playbackStep < 0 ? routeLength - 1 : Math.min(playbackStep, routeLength - 1));
-  $("#routeProgressLabel").textContent = playbackStep < 0 ? `Full route · ${routeLength} stops` : `Step ${playbackStep + 1} / ${routeLength}`;
-  $("#defaultMetrics").textContent = formatMetrics(result.baseline, false);
-  $("#instructionMetrics").textContent = formatMetrics(result.agent_result, true);
-
-  const targetInfo = getTargetInfo(result, result.gridInfo, scenario);
-  renderScenarioLegend(details);
-  const dimensions = getGridDimensions(baselinePath, adaptedPath, targetInfo.displayTargets);
-  $("#defaultTrajectory").innerHTML = createTrajectorySvg(baselinePath, dimensions, targetInfo, "baseline");
-  $("#instructionTrajectory").innerHTML = createTrajectorySvg(adaptedPath, dimensions, targetInfo, "adapted");
-  const overlayExplanation = targetInfo.targets.length
-    ? `${targetInfo.targets.length} highlighted grid cells show the scenario target.`
-    : "No target cells are available for this scenario.";
-  $("#demoNote").textContent = `${displayParticipantId(selectedId)} is shown on both maps. ${overlayExplanation} ${playbackStep < 0 ? "Compare the complete routes, or press Play route to reveal the change step by step." : "The amber marker shows the current replay step."}`;
-  renderEvents(buildEvents(selectedId, baselinePath, adaptedPath, targetInfo));
+  if (isOverview) {
+    $("#demoNote").textContent = "";
+    renderOverviewEvents(baselineCount);
+  } else if (isReplayPhase) {
+    $("#demoNote").textContent = "";
+    renderPopulationEvents(population);
+  } else {
+    $("#demoNote").textContent = "";
+    renderPopulationEvents(population);
+  }
 }
 
-function renderParticipantSelect(participantIds, selectedId, highlightedId) {
-  const select = $("#participantSelect");
-  select.innerHTML = "";
-  participantIds.forEach((workerId) => {
-    const option = document.createElement("option");
-    option.value = workerId;
-    option.textContent = workerId === highlightedId ? `${displayParticipantId(workerId)} (case focus)` : displayParticipantId(workerId);
-    select.appendChild(option);
-  });
-  select.value = selectedId;
-}
-
-function formatMetrics(record, isAdapted) {
-  const metrics = isAdapted ? record?.metrics : record;
-  if (!metrics) return "";
-  const coverage = metrics.covered_count ?? "–";
-  const objective = metrics.objective ?? "–";
-  const cost = metrics.cost ?? metrics.total_cost ?? "–";
-  return `Coverage ${coverage} · Utility ${objective} · Cost ${cost}`;
-}
-
-function getGridDimensions(...paths) {
-  const points = paths.flat().filter((item) => Array.isArray(item) && Number.isFinite(item[0]) && Number.isFinite(item[1]));
-  const maxX = Math.max(15, ...points.map((point) => point[0]));
-  const maxY = Math.max(15, ...points.map((point) => point[1]));
-  return { cols: maxX + 1, rows: maxY + 1 };
-}
-
-function createTrajectorySvg(path, dimensions, targetInfo, routeType) {
-  const { cols, rows } = dimensions;
+function createGridSvg(innerContent, label) {
   const size = 480;
   const padding = 22;
-  const cell = (size - padding * 2) / Math.max(cols, rows);
-  const width = cols * cell;
-  const height = rows * cell;
-  const xOffset = (size - width) / 2;
-  const yOffset = (size - height) / 2;
-  const visiblePath = playbackStep < 0 ? path : path.slice(0, playbackStep + 1);
-  const point = ([x, y]) => [xOffset + (x + 0.5) * cell, yOffset + (rows - y - 0.5) * cell];
-  const pointList = visiblePath.map((item) => point(item).join(",")).join(" ");
-  const color = routeType === "adapted" ? "#1769aa" : "#7d8da4";
-  const targetColors = {
+  const cell = (size - padding * 2) / 16;
+  const grid = [];
+  for (let row = 0; row < 16; row += 1) {
+    for (let col = 0; col < 16; col += 1) {
+      grid.push(`<rect x="${padding + col * cell}" y="${padding + row * cell}" width="${cell}" height="${cell}" fill="${(row + col) % 2 ? "#f8fafc" : "#f1f5f9"}" stroke="#dbe4ee" stroke-width="0.65"/>`);
+    }
+  }
+  return `<svg viewBox="0 0 ${size} ${size}" aria-label="${label}"><title>${label}</title>${grid.join("")}${innerContent}</svg>`;
+}
+
+function createEmptyGridSvg() {
+  return createGridSvg("<text x=\"240\" y=\"240\" text-anchor=\"middle\" fill=\"#718096\" font-size=\"15\" font-weight=\"700\">Select a requirement</text>", "Empty refined route grid awaiting a requirement");
+}
+
+function createPopulationSvg(paths, targetInfo, side, significantById, showTargets, displayTime = playbackTime, animationMode = "none") {
+  const size = 480;
+  const padding = 22;
+  const cell = (size - padding * 2) / 16;
+  const point = ([x, y]) => [padding + (x + 0.5) * cell, padding + (15 - y + 0.5) * cell];
+  const targets = showTargets
+    ? targetInfo.targets.map(([x, y]) => `<rect x="${padding + x * cell + 2}" y="${padding + (15 - y) * cell + 2}" width="${cell - 4}" height="${cell - 4}" rx="2" fill="${targetColor(targetInfo.gridType)}" fill-opacity="0.28" stroke="${targetColor(targetInfo.gridType)}" stroke-width="1.5"/>`).join("")
+    : "";
+  const background = [];
+  const highlighted = [];
+  Object.entries(paths).forEach(([workerId, path]) => {
+    if (!path.length) return;
+    const emphasis = significantById.get(workerId);
+    const shouldAnimate = animationMode === "all" || (animationMode === "highlights" && emphasis);
+    const routeDisplayTime = shouldAnimate ? displayTime : TIME_MAX;
+    const visible = path.filter(([, , time]) => time <= routeDisplayTime);
+    if (!visible.length) return;
+    const routeEnd = path[path.length - 1];
+    const routeComplete = routeDisplayTime >= routeEnd[2];
+    const routeAnimating = !routeComplete;
+    const coords = visible.map((cellPoint) => point(cellPoint).join(",")).join(" ");
+    const current = routeAnimating ? visible.find(([, , time]) => time === routeDisplayTime) : null;
+    const layer = emphasis ? highlighted : background;
+    const color = emphasis?.color || "#7d8da4";
+    const opacity = emphasis ? "0.95" : "0.42";
+    const width = emphasis ? 4.4 : 2;
+    if (visible.length > 1) {
+      if (emphasis) layer.push(`<polyline points="${coords}" fill="none" stroke="#ffffff" stroke-width="${width + 3}" stroke-opacity="0.88" stroke-linecap="round" stroke-linejoin="round"/>`);
+      layer.push(`<polyline points="${coords}" fill="none" stroke="${color}" stroke-width="${width}" stroke-opacity="${opacity}" stroke-linecap="round" stroke-linejoin="round"${emphasis && side === "baseline" ? " stroke-dasharray=\"7 4\"" : ""}/>`);
+    }
+    const [startX, startY] = point(path[0]);
+    const markerRadius = emphasis ? 4.2 : 2.4;
+    layer.push(`<circle cx="${startX}" cy="${startY}" r="${markerRadius}" fill="#ffffff" stroke="${color}" stroke-width="${emphasis ? 2 : 1.1}"/>`);
+    if (routeComplete) {
+      const [endX, endY] = point(routeEnd);
+      const markerSize = emphasis ? 7.6 : 4.6;
+      layer.push(`<rect x="${endX - markerSize / 2}" y="${endY - markerSize / 2}" width="${markerSize}" height="${markerSize}" rx="1" fill="${color}" stroke="#ffffff" stroke-width="${emphasis ? 1.6 : 0.8}"/>`);
+    }
+    if (current) {
+      const [currentX, currentY] = point(current);
+      layer.push(`<circle cx="${currentX}" cy="${currentY}" r="${emphasis ? 5.2 : 2.8}" fill="#f59e0b" stroke="#ffffff" stroke-width="${emphasis ? 1.8 : 1}"/>`);
+    }
+  });
+  const label = showTargets
+    ? `${side === "baseline" ? "Baseline" : "Refined"} participant trajectories through time ${displayTime} with requirement target cells.`
+    : `Baseline participant trajectories through time ${displayTime}.`;
+  return createGridSvg(`${targets}${background.join("")}${highlighted.join("")}`, label);
+}
+
+function targetColor(gridType) {
+  return {
     area_blocked: "#e84a5f",
     mid_path_visiting: "#ff8c00",
     priority_area: "#00a087",
     high_crime: "#9c2c3a",
     land_use: "#5a8f29",
     low_economic: "#6d5bd0",
-  };
-  const targetColor = targetColors[targetInfo.gridType] || "#f59e0b";
-  const grid = [];
-  for (let row = 0; row < rows; row += 1) {
-    for (let col = 0; col < cols; col += 1) {
-      grid.push(`<rect x="${xOffset + col * cell}" y="${yOffset + row * cell}" width="${cell}" height="${cell}" fill="${(row + col) % 2 ? "#f8fafc" : "#f1f5f9"}" stroke="#dbe4ee" stroke-width="0.65"/>`);
-    }
-  }
-  const targetCells = targetInfo.displayTargets
-    .map(([x, y]) => `<rect x="${xOffset + x * cell + 2}" y="${yOffset + (rows - y - 1) * cell + 2}" width="${Math.max(cell - 4, 2)}" height="${Math.max(cell - 4, 2)}" rx="2" fill="${targetColor}" fill-opacity="0.28" stroke="${targetColor}" stroke-width="1.5"/>`)
-    .join("");
-  const start = visiblePath[0] ? point(visiblePath[0]) : null;
-  const current = visiblePath.length ? point(visiblePath[visiblePath.length - 1]) : null;
-  const end = playbackStep < 0 && path.length ? point(path[path.length - 1]) : null;
-  const semanticLabel = "Highlighted cells represent the scenario requirement.";
-
-  return `<svg viewBox="0 0 ${size} ${size}" aria-label="${semanticLabel}"><title>${semanticLabel}</title>${grid.join("")}${targetCells}${pointList ? `<polyline points="${pointList}" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><polyline points="${pointList}" fill="none" stroke="${color}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>` : ""}${start ? `<circle cx="${start[0]}" cy="${start[1]}" r="5.5" fill="#fff" stroke="#1f2937" stroke-width="2"/>` : ""}${end ? `<rect x="${end[0] - 4.5}" y="${end[1] - 4.5}" width="9" height="9" fill="${color}" stroke="#fff" stroke-width="1.5"/>` : ""}${current && playbackStep >= 0 ? `<circle cx="${current[0]}" cy="${current[1]}" r="6" fill="#f59e0b" stroke="#fff" stroke-width="2.5"/>` : ""}</svg>`;
+  }[gridType] || "#f59e0b";
 }
 
-function sameCell(a, b) {
-  return a && b && a[0] === b[0] && a[1] === b[1];
+function renderOverviewEvents(baselineCount) {
+  $("#eventSummary").textContent = "The right map remains intentionally empty until a requirement is selected.";
+  $("#eventList").innerHTML = `<li><strong>Baseline population</strong><span>${baselineCount} complete participant routes are shown with their start and end markers.</span></li><li><strong>Choose a requirement</strong><span>The selected case first animates only affected baseline routes, then reveals the refined replay.</span></li>`;
 }
 
-function describeCell(cell) {
-  return cell ? `(${cell[0]}, ${cell[1]})` : "the recorded route start";
-}
-
-function buildEvents(participantId, baselinePath, adaptedPath, targetInfo) {
-  const firstDifference = Math.max(0, baselinePath.findIndex((point, index) => !sameCell(point, adaptedPath[index])));
-  const targetHit = targetInfo.targets.length
-    ? adaptedPath.findIndex((point) => targetInfo.targets.some((target) => sameCell(point, target)))
-    : -1;
-  const avoided = targetInfo.type === "area_blocked" && targetInfo.targets.length
-    ? !adaptedPath.some((point) => targetInfo.targets.some((target) => sameCell(point, target)))
-    : null;
-  const events = [
-    { step: 0, title: "Requirement received", text: `${targetInfo.type.replaceAll("_", " ")}: ${targetInfo.description}.` },
-    { step: 0, title: "Original plan", text: `${displayParticipantId(participantId)} starts at ${describeCell(baselinePath[0])}.` },
-    { step: firstDifference, title: "Route refinement", text: `The adapted route first differs at step ${firstDifference + 1}.` },
-  ];
-  if (targetHit >= 0) {
-    events.push({ step: targetHit, title: "Requirement addressed", text: `The adapted route reaches a highlighted cell at step ${targetHit + 1}.` });
-  } else if (avoided !== null) {
-    events.push({ step: Math.max(adaptedPath.length - 1, 0), title: "Requirement addressed", text: avoided ? "The adapted route avoids every highlighted blocked cell." : "A highlighted blocked cell remains on the route." });
-  } else {
-    events.push({ step: Math.max(adaptedPath.length - 1, 0), title: "Adapted plan completed", text: `The adapted route contains ${adaptedPath.length} recorded stops.` });
-  }
-  return events;
-}
-
-function renderEvents(events) {
-  const list = $("#eventList");
-  const routeLength = Number($("#routeProgress").max) + 1;
-  $("#eventSummary").textContent = "Select an event to jump to that step.";
-  list.innerHTML = "";
-  events.forEach((event) => {
-    const item = document.createElement("li");
-    item.classList.toggle("active", playbackStep >= 0 && Math.min(event.step, routeLength - 1) === playbackStep);
-    const button = document.createElement("button");
-    button.type = "button";
-    button.innerHTML = `<strong>${event.title}</strong><span>${event.text}</span>`;
-    button.addEventListener("click", () => {
-      stopPlayback();
-      playbackStep = Math.min(event.step, routeLength - 1);
-      renderCurrentCase();
-    });
-    item.appendChild(button);
-    list.appendChild(item);
+function renderPopulationEvents(population) {
+  const { commonIds, baselineOnly, refinedOnly, significant, selectionRule } = population;
+  $("#eventSummary").textContent = `${commonIds.length} directly comparable routes · ${baselineOnly.length} baseline-only · ${refinedOnly.length} refined-only. Rule: ${selectionRule.label}.`;
+  const cards = significant.map((item) => {
+    const composition = item.composition === "baseline-only"
+      ? "baseline-only"
+      : item.composition === "refined-only"
+        ? "refined-only"
+        : "shared participant";
+    return `<li><strong><i class="route-swatch" style="background:${item.color}"></i>P${displayParticipantId(item.workerId)}</strong><span>${composition} · target visits: ${item.baselineHits} default → ${item.refinedHits} refined${item.firstChangedTime !== null ? ` · first route change t=${item.firstChangedTime}` : ""}</span></li>`;
   });
+  if (!cards.length) cards.push(`<li><strong>No matching route</strong><span>No route satisfies: ${selectionRule.label}.</span></li>`);
+  $("#eventList").innerHTML = cards.join("");
 }
 
-function renderCurrentCase() {
-  const scenario = getScenario();
-  const result = resultCache[scenario.key];
-  if (result) renderCase(result, scenario, scenarioDetails[scenario.key]);
+function playbackDelay() {
+  return 360;
 }
 
-function stopPlayback() {
-  if (playbackTimer) window.clearInterval(playbackTimer);
+function schedulePlaybackStep() {
+  playbackTimer = window.setTimeout(() => {
+    if (playbackTime < TIME_MAX) {
+      playbackTime += 1;
+      renderPopulationScene();
+      schedulePlaybackStep();
+      return;
+    }
+    if (currentScene?.mode === "scenario" && replayPhase === "baseline") {
+      replayPhase = "comparison";
+      renderPopulationScene();
+    }
+    stopPlayback();
+  }, playbackDelay());
+}
+
+function startPlayback() {
+  stopPlayback(false);
+  const button = $("#playbackButton");
+  button.textContent = "Pause replay";
+  button.setAttribute("aria-pressed", "true");
+  schedulePlaybackStep();
+}
+
+function stopPlayback(resetLabel = true) {
+  if (playbackTimer) window.clearTimeout(playbackTimer);
   playbackTimer = null;
   const button = $("#playbackButton");
-  if (button) {
-    button.textContent = "Play route";
+  if (button && resetLabel) {
+    button.textContent = "Play replay";
     button.setAttribute("aria-pressed", "false");
   }
+}
+
+function restartReplay() {
+  playbackTime = TIME_MIN;
+  replayPhase = currentScene?.mode === "scenario" ? "baseline" : "overview";
+  startPlayback();
+  renderPopulationScene();
 }
 
 function togglePlayback() {
@@ -370,56 +521,47 @@ function togglePlayback() {
     stopPlayback();
     return;
   }
-  const total = Number($("#routeProgress").max) + 1;
-  playbackStep = playbackStep < 0 || playbackStep >= total - 1 ? 0 : playbackStep;
-  const button = $("#playbackButton");
-  button.textContent = "Pause route";
-  button.setAttribute("aria-pressed", "true");
-  renderCurrentCase();
-  playbackTimer = window.setInterval(() => {
-    if (playbackStep >= total - 1) {
-      stopPlayback();
-      return;
-    }
-    playbackStep += 1;
-    renderCurrentCase();
-  }, 450);
+  if (playbackTime >= TIME_MAX) {
+    replayPhase = currentScene?.mode === "scenario" ? "baseline" : "overview";
+    playbackTime = TIME_MIN;
+  }
+  startPlayback();
+  renderPopulationScene();
 }
 
-async function getLogSource(result, scenario, details) {
+function getParticipantIds(result) {
+  return [...new Set([
+    ...Object.keys(result?.baseline?.worker_paths || {}),
+    ...Object.keys(result?.agent_result?.worker_paths || {}),
+  ])];
+}
+
+async function getLogSource(result, scenario) {
   if (logSourceCache[scenario.key]) return logSourceCache[scenario.key];
   const source = sourceByScenario[scenario.key];
   const fallback = fallbackLogData[scenario.key];
   if (!source || !result) return fallback || null;
   const problemIdx = result.problem_idx;
-  const participants = getParticipantIds(result).map((workerId) => ({
-    workerId,
-    isHighlighted: workerId === details?.participant,
-    path: `data/${source.dir}/problem#${problemIdx}_participant_${workerId}.log`,
-  }));
-  const logSource = {
-    highlightParticipant: details?.participant,
-    coordinator: { path: `data/${source.dir}/coordinator#${problemIdx}.log` },
-    participants,
-  };
+  const participants = getParticipantIds(result).map((workerId) => ({ workerId, path: `data/${source.dir}/problem#${problemIdx}_participant_${workerId}.log` }));
+  const logSource = { coordinator: { path: `data/${source.dir}/coordinator#${problemIdx}.log` }, participants };
   logSourceCache[scenario.key] = logSource;
   return logSource;
 }
 
-async function renderLogs(result, scenario, details) {
+async function renderLogs(result, scenario, focusWorkerId) {
   const version = ++logRenderVersion;
-  const source = await getLogSource(result, scenario, details);
-  const viewer = $("#logViewer");
+  const source = await getLogSource(result, scenario);
   if (!source || version !== logRenderVersion) return;
-  const selectedId = selectedParticipantByScenario[scenario.key];
   const active = activeLogType === "participant"
-    ? source.participants.find((participant) => participant.workerId === selectedId) || source.participants[0]
+    ? source.participants.find((participant) => participant.workerId === focusWorkerId) || source.participants[0]
     : source.coordinator;
-  viewer.textContent = "Loading trace…";
+  $("#logMeta").textContent = activeLogType === "participant" && focusWorkerId
+    ? `Trace for the most affected participant P${displayParticipantId(focusWorkerId)}.`
+    : "Coordinator trace for the selected requirement.";
+  $("#logViewer").textContent = "Loading trace…";
   const text = await fetchLogText(active?.path);
   if (version !== logRenderVersion) return;
-  viewer.textContent = text;
-  viewer.scrollTop = 0;
+  $("#logViewer").textContent = text;
   document.querySelectorAll(".log-tab").forEach((tab) => {
     const activeTab = tab.dataset.logType === activeLogType;
     tab.classList.toggle("active", activeTab);
@@ -428,7 +570,7 @@ async function renderLogs(result, scenario, details) {
 }
 
 async function fetchLogText(path) {
-  if (!path) return "No trace is available for this participant.";
+  if (!path) return "No supporting trace is available for this selection.";
   if (logTextCache[path]) return logTextCache[path];
   const fallback = findFallbackLogByPath(path);
   if (fallback?.content) {
@@ -456,30 +598,19 @@ function findFallbackLogByPath(path) {
 }
 
 function initControls() {
-  $("#participantSelect").addEventListener("change", (event) => {
-    const scenario = getScenario();
-    selectedParticipantByScenario[scenario.key] = event.target.value;
-    playbackStep = -1;
-    stopPlayback();
-    renderCurrentCase();
-    renderLogs(resultCache[scenario.key], scenario, scenarioDetails[scenario.key]);
-  });
   $("#playbackButton").addEventListener("click", togglePlayback);
-  $("#resetPlaybackButton").addEventListener("click", () => {
-    stopPlayback();
-    playbackStep = -1;
-    renderCurrentCase();
-  });
+  $("#resetPlaybackButton").addEventListener("click", restartReplay);
   $("#routeProgress").addEventListener("input", (event) => {
     stopPlayback();
-    playbackStep = Number(event.target.value);
-    renderCurrentCase();
+    playbackTime = Number(event.target.value);
+    renderPopulationScene();
   });
   document.querySelectorAll(".log-tab").forEach((tab) => {
     tab.addEventListener("click", () => {
       activeLogType = tab.dataset.logType || "coordinator";
-      const scenario = getScenario();
-      renderLogs(resultCache[scenario.key], scenario, scenarioDetails[scenario.key]);
+      if (currentScene?.mode === "scenario") {
+        renderLogs(currentScene.result, currentScene.scenario, currentScene.population.significant[0]?.workerId);
+      }
     });
   });
 }
@@ -495,26 +626,17 @@ function initDetailPanels() {
       button.setAttribute("aria-expanded", String(willShow));
     });
   });
-
-  document.querySelectorAll(".detail-tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      const group = tab.closest(".details-content");
-      if (!group) return;
-      group.querySelectorAll(".detail-tab").forEach((item) => item.classList.toggle("active", item === tab));
-      group.querySelectorAll(".detail-pane").forEach((pane) => pane.classList.toggle("active", pane.id === tab.dataset.tabTarget));
-    });
-  });
 }
 
 function init() {
-  if (!demoData || !demoData.scenarios?.length) {
+  if (!demoData?.scenarios?.length) {
     $("#scenarioTitle").textContent = "Demo data is unavailable";
     return;
   }
   initControls();
   initDetailPanels();
-  renderDemo();
+  renderOverview();
 }
 
 window.addEventListener("load", init);
-window.addEventListener("beforeunload", stopPlayback);
+window.addEventListener("beforeunload", () => stopPlayback(false));
