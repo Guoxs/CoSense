@@ -1,24 +1,22 @@
 const demoData = window.MAPUS_DEMO_DATA;
-const fallbackLogData = window.MAPUS_LOG_FALLBACK || {};
+const participantEvidence = window.MAPUS_PARTICIPANT_EVIDENCE || {};
 
 const TIME_MIN = 0;
 const TIME_MAX = 15;
 const HIGHLIGHT_COLORS = ["#d1495b", "#1769aa", "#00866f", "#a25ddc", "#c27114", "#3d6fcb"];
 
 let activeScenario = null;
-let activeLogType = "coordinator";
+let selectedEvidenceWorkerId = null;
 let playbackTime = TIME_MIN;
 let replayPhase = "overview";
 let playbackTimer = null;
 let renderVersion = 0;
-let logRenderVersion = 0;
+let populationSummarySignature = "";
 let currentScene = null;
 let gridInfoPromise = null;
 let overviewPromise = null;
 
 const resultCache = {};
-const logSourceCache = {};
-const logTextCache = {};
 
 const scenarioDetails = {
   area_blocked: {
@@ -249,6 +247,7 @@ async function renderOverview() {
   const version = ++renderVersion;
   activeScenario = null;
   currentScene = null;
+  selectedEvidenceWorkerId = null;
   renderScenarioList();
   $("#scenarioTitle").textContent = "Baseline route generation";
   $("#scenarioSubtitle").textContent = "All baseline participant trajectories unfold over global time. Select a requirement to start the refined replay.";
@@ -257,8 +256,8 @@ async function renderOverview() {
   $("#defaultTrajectory").textContent = "Loading baseline trajectories…";
   $("#instructionTrajectory").textContent = "Waiting for a requirement…";
   $("#eventList").innerHTML = "";
-  $("#logViewer").textContent = "Select a requirement to load a supporting trace.";
-  $("#logMeta").textContent = "The highlighted routes will be chosen automatically from observed path differences.";
+  $("#evidenceViewer").innerHTML = `<p class="evidence-empty">Select a requirement, then choose an affected participant above.</p>`;
+  $("#evidenceMeta").textContent = "Participant-level responses are available after selecting a requirement.";
 
   try {
     const baselineRun = await getOverview();
@@ -315,8 +314,8 @@ async function selectScenario(scenario) {
       population,
       targetInfo,
     };
+    selectedEvidenceWorkerId = population.significant[0]?.workerId || null;
     renderPopulationScene();
-    renderLogs(result, scenario, population.significant[0]?.workerId);
     startPlayback();
   } catch (error) {
     if (version !== renderVersion) return;
@@ -452,23 +451,64 @@ function targetColor(gridType) {
 }
 
 function renderOverviewEvents(baselineCount) {
+  populationSummarySignature = "";
   $("#eventSummary").textContent = "The right map remains intentionally empty until a requirement is selected.";
-  $("#eventList").innerHTML = `<li><strong>Baseline population</strong><span>${baselineCount} complete participant routes are shown with their start and end markers.</span></li><li><strong>Choose a requirement</strong><span>The selected case first animates only affected baseline routes, then reveals the refined replay.</span></li>`;
+  $("#eventList").innerHTML = `<li><strong>Baseline population</strong><span>${baselineCount} complete participant routes are shown with their start and end markers.</span></li><li><strong>Choose a requirement</strong><span>Select a highlighted participant card after choosing a case to inspect its response.</span></li>`;
+  $("#evidenceTitle").textContent = "Participant response";
+  $("#evidenceMeta").textContent = "Select a requirement, then choose an affected participant above.";
+  $("#evidenceViewer").innerHTML = `<p class="evidence-empty">Participant-level responses will appear here after you select a case and an affected participant.</p>`;
 }
 
-function renderPopulationEvents(population) {
+function participantCompositionLabel(item) {
+  if (item.composition === "baseline-only") return "Baseline-only participant";
+  if (item.composition === "refined-only") return "Refined-only participant";
+  return "Shared participant";
+}
+
+function renderParticipantEvidence(item) {
+  const scenarioKey = currentScene?.scenario?.key?.replaceAll("-", "_");
+  const evidence = participantEvidence[scenarioKey] || {};
+  const entry = evidence.participants?.[item.workerId] || evidence.fallback || {
+    title: "Requirement response",
+    detail: "The route is re-evaluated against the selected sensing requirement and the trip's feasibility constraints.",
+  };
+  const direction = item.refinedHits > item.baselineHits ? "increased" : "reduced";
+  const routeOutcome = item.composition === "baseline-only"
+    ? "I am not retained in the refined population because my fixed trip cannot satisfy the updated requirement."
+    : item.composition === "refined-only"
+      ? "I am introduced in the refined population because my route contributes to the updated requirement."
+      : "I remain in the refined population with an updated route.";
+  $("#evidenceTitle").textContent = `P${displayParticipantId(item.workerId)} · ${entry.title}`;
+  $("#evidenceMeta").textContent = `${participantCompositionLabel(item)} · selected from the population-change summary.`;
+  $("#evidenceViewer").innerHTML = `<div class="evidence-stat"><span>MY OBSERVED TARGET VISITS</span><strong>${item.baselineHits} Default → ${item.refinedHits} Refined</strong></div><div class="evidence-copy"><p>${entry.detail}</p><p>${routeOutcome} My target-cell visits ${direction} by ${Math.abs(item.refinedHits - item.baselineHits)} in the displayed route data.</p></div><p class="evidence-source">Narrative prepared from the participant trace where available and the displayed route comparison.</p>`;
+}
+
+function renderPopulationEvents(population, force = false) {
   const { commonIds, baselineOnly, refinedOnly, significant, selectionRule } = population;
+  const signature = [
+    currentScene?.scenario?.key,
+    commonIds.length,
+    baselineOnly.length,
+    refinedOnly.length,
+    significant.map((item) => `${item.workerId}:${item.baselineHits}:${item.refinedHits}:${item.composition}`).join("|"),
+  ].join(";");
+  if (!force && populationSummarySignature === signature) return;
+  populationSummarySignature = signature;
   $("#eventSummary").textContent = `${commonIds.length} directly comparable routes · ${baselineOnly.length} baseline-only · ${refinedOnly.length} refined-only. Rule: ${selectionRule.label}.`;
+  if (!significant.some((item) => item.workerId === selectedEvidenceWorkerId)) {
+    selectedEvidenceWorkerId = significant[0]?.workerId || null;
+  }
   const cards = significant.map((item) => {
-    const composition = item.composition === "baseline-only"
-      ? "baseline-only"
-      : item.composition === "refined-only"
-        ? "refined-only"
-        : "shared participant";
-    return `<li><strong><i class="route-swatch" style="background:${item.color}"></i>P${displayParticipantId(item.workerId)}</strong><span>${composition} · target visits: ${item.baselineHits} default → ${item.refinedHits} refined${item.firstChangedTime !== null ? ` · first route change t=${item.firstChangedTime}` : ""}</span></li>`;
+    const active = item.workerId === selectedEvidenceWorkerId;
+    return `<li class="${active ? "active" : ""}"><button type="button" data-evidence-worker="${item.workerId}" aria-pressed="${active}"><strong><i class="route-swatch" style="background:${item.color}"></i>P${displayParticipantId(item.workerId)}</strong><span>${participantCompositionLabel(item)} · target visits: ${item.baselineHits} default → ${item.refinedHits} refined${item.firstChangedTime !== null ? ` · first route change t=${item.firstChangedTime}` : ""}</span></button></li>`;
   });
-  if (!cards.length) cards.push(`<li><strong>No matching route</strong><span>No route satisfies: ${selectionRule.label}.</span></li>`);
+  if (!cards.length) {
+    $("#eventList").innerHTML = `<li><strong>No matching route</strong><span>No route satisfies: ${selectionRule.label}.</span></li>`;
+    $("#evidenceViewer").textContent = "No participant response is available for this requirement.";
+    return;
+  }
   $("#eventList").innerHTML = cards.join("");
+  renderParticipantEvidence(significant.find((item) => item.workerId === selectedEvidenceWorkerId));
 }
 
 function playbackDelay() {
@@ -529,74 +569,6 @@ function togglePlayback() {
   renderPopulationScene();
 }
 
-function getParticipantIds(result) {
-  return [...new Set([
-    ...Object.keys(result?.baseline?.worker_paths || {}),
-    ...Object.keys(result?.agent_result?.worker_paths || {}),
-  ])];
-}
-
-async function getLogSource(result, scenario) {
-  if (logSourceCache[scenario.key]) return logSourceCache[scenario.key];
-  const source = sourceByScenario[scenario.key];
-  const fallback = fallbackLogData[scenario.key];
-  if (!source || !result) return fallback || null;
-  const problemIdx = result.problem_idx;
-  const participants = getParticipantIds(result).map((workerId) => ({ workerId, path: `data/${source.dir}/problem#${problemIdx}_participant_${workerId}.log` }));
-  const logSource = { coordinator: { path: `data/${source.dir}/coordinator#${problemIdx}.log` }, participants };
-  logSourceCache[scenario.key] = logSource;
-  return logSource;
-}
-
-async function renderLogs(result, scenario, focusWorkerId) {
-  const version = ++logRenderVersion;
-  const source = await getLogSource(result, scenario);
-  if (!source || version !== logRenderVersion) return;
-  const active = activeLogType === "participant"
-    ? source.participants.find((participant) => participant.workerId === focusWorkerId) || source.participants[0]
-    : source.coordinator;
-  $("#logMeta").textContent = activeLogType === "participant" && focusWorkerId
-    ? `Trace for the most affected participant P${displayParticipantId(focusWorkerId)}.`
-    : "Coordinator trace for the selected requirement.";
-  $("#logViewer").textContent = "Loading trace…";
-  const text = await fetchLogText(active?.path);
-  if (version !== logRenderVersion) return;
-  $("#logViewer").textContent = text;
-  document.querySelectorAll(".log-tab").forEach((tab) => {
-    const activeTab = tab.dataset.logType === activeLogType;
-    tab.classList.toggle("active", activeTab);
-    tab.setAttribute("aria-selected", String(activeTab));
-  });
-}
-
-async function fetchLogText(path) {
-  if (!path) return "No supporting trace is available for this selection.";
-  if (logTextCache[path]) return logTextCache[path];
-  const fallback = findFallbackLogByPath(path);
-  if (fallback?.content) {
-    logTextCache[path] = fallback.content;
-    return fallback.content;
-  }
-  try {
-    const response = await fetch(path);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const text = await response.text();
-    logTextCache[path] = text;
-    return text;
-  } catch (error) {
-    return "No supporting trace file is available for this selection.";
-  }
-}
-
-function findFallbackLogByPath(path) {
-  for (const entry of Object.values(fallbackLogData)) {
-    if (entry?.coordinator?.path === path) return entry.coordinator;
-    const participant = entry?.participants?.find((item) => item.path === path);
-    if (participant) return participant;
-  }
-  return null;
-}
-
 function initControls() {
   $("#playbackButton").addEventListener("click", togglePlayback);
   $("#resetPlaybackButton").addEventListener("click", restartReplay);
@@ -605,13 +577,11 @@ function initControls() {
     playbackTime = Number(event.target.value);
     renderPopulationScene();
   });
-  document.querySelectorAll(".log-tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      activeLogType = tab.dataset.logType || "coordinator";
-      if (currentScene?.mode === "scenario") {
-        renderLogs(currentScene.result, currentScene.scenario, currentScene.population.significant[0]?.workerId);
-      }
-    });
+  $("#eventList").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-evidence-worker]");
+    if (!button || currentScene?.mode !== "scenario") return;
+    selectedEvidenceWorkerId = button.dataset.evidenceWorker;
+    renderPopulationEvents(currentScene.population, true);
   });
 }
 
