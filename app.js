@@ -416,22 +416,25 @@ function createPopulationSvg(paths, targetInfo, side, significantById, showTarge
     const color = emphasis?.color || "#7d8da4";
     const opacity = emphasis ? "0.95" : "0.42";
     const width = emphasis ? 4.4 : 2;
+    const groupContent = [];
     if (visible.length > 1) {
-      if (emphasis) layer.push(`<polyline points="${coords}" fill="none" stroke="#ffffff" stroke-width="${width + 3}" stroke-opacity="0.88" stroke-linecap="round" stroke-linejoin="round"/>`);
-      layer.push(`<polyline points="${coords}" fill="none" stroke="${color}" stroke-width="${width}" stroke-opacity="${opacity}" stroke-linecap="round" stroke-linejoin="round"${emphasis && side === "baseline" ? " stroke-dasharray=\"7 4\"" : ""}/>`);
+      groupContent.push(`<polyline points="${coords}" fill="none" stroke="transparent" stroke-width="${width + 14}" stroke-linecap="round" stroke-linejoin="round"/>`);
+      if (emphasis) groupContent.push(`<polyline points="${coords}" fill="none" stroke="#ffffff" stroke-width="${width + 3}" stroke-opacity="0.88" stroke-linecap="round" stroke-linejoin="round"/>`);
+      groupContent.push(`<polyline points="${coords}" fill="none" stroke="${color}" stroke-width="${width}" stroke-opacity="${opacity}" stroke-linecap="round" stroke-linejoin="round"${emphasis && side === "baseline" ? " stroke-dasharray=\"7 4\"" : ""}/>`);
     }
     const [startX, startY] = point(path[0]);
     const markerRadius = emphasis ? 4.2 : 2.4;
-    layer.push(`<circle cx="${startX}" cy="${startY}" r="${markerRadius}" fill="#ffffff" stroke="${color}" stroke-width="${emphasis ? 2 : 1.1}"/>`);
+    groupContent.push(`<circle cx="${startX}" cy="${startY}" r="${markerRadius}" fill="#ffffff" stroke="${color}" stroke-width="${emphasis ? 2 : 1.1}"/>`);
     if (routeComplete) {
       const [endX, endY] = point(routeEnd);
       const markerSize = emphasis ? 7.6 : 4.6;
-      layer.push(`<rect x="${endX - markerSize / 2}" y="${endY - markerSize / 2}" width="${markerSize}" height="${markerSize}" rx="1" fill="${color}" stroke="#ffffff" stroke-width="${emphasis ? 1.6 : 0.8}"/>`);
+      groupContent.push(`<rect x="${endX - markerSize / 2}" y="${endY - markerSize / 2}" width="${markerSize}" height="${markerSize}" rx="1" fill="${color}" stroke="#ffffff" stroke-width="${emphasis ? 1.6 : 0.8}"/>`);
     }
     if (current) {
       const [currentX, currentY] = point(current);
-      layer.push(`<circle cx="${currentX}" cy="${currentY}" r="${emphasis ? 5.2 : 2.8}" fill="#f59e0b" stroke="#ffffff" stroke-width="${emphasis ? 1.8 : 1}"/>`);
+      groupContent.push(`<circle cx="${currentX}" cy="${currentY}" r="${emphasis ? 5.2 : 2.8}" fill="#f59e0b" stroke="#ffffff" stroke-width="${emphasis ? 1.8 : 1}"/>`);
     }
+    layer.push(`<g data-worker="${workerId}" data-side="${side}" data-emphasis="${emphasis ? "1" : "0"}" data-color="${color}">${groupContent.join("")}</g>`);
   });
   const label = showTargets
     ? `${side === "baseline" ? "Baseline" : "Refined"} participant trajectories through time ${displayTime} with requirement target cells.`
@@ -569,6 +572,60 @@ function togglePlayback() {
   renderPopulationScene();
 }
 
+function initRouteTooltip() {
+  let tooltip = document.getElementById("routeTooltip");
+  if (!tooltip) {
+    tooltip = document.createElement("div");
+    tooltip.id = "routeTooltip";
+    tooltip.className = "route-tooltip";
+    tooltip.hidden = true;
+    document.body.appendChild(tooltip);
+  }
+  const maps = ["defaultTrajectory", "instructionTrajectory"];
+  maps.forEach((id) => {
+    const map = document.getElementById(id);
+    if (!map) return;
+    map.addEventListener("pointerover", (event) => {
+      const group = event.target.closest ? event.target.closest("[data-worker]") : null;
+      if (!group || !map.contains(group)) {
+        tooltip.hidden = true;
+        return;
+      }
+      const workerId = group.getAttribute("data-worker");
+      const side = group.getAttribute("data-side");
+      const color = group.getAttribute("data-color") || "#7d8da4";
+      tooltip.innerHTML = `<strong><i class="route-tooltip-swatch" style="background:${color}"></i>P${displayParticipantId(workerId)}</strong><span>${side === "baseline" ? "Default route" : "Refined route"}</span>`;
+      tooltip.hidden = false;
+      updateTooltipPosition(event, map);
+    });
+    map.addEventListener("pointermove", (event) => {
+      if (!tooltip.hidden) updateTooltipPosition(event, map);
+    });
+    map.addEventListener("pointerout", (event) => {
+      const group = event.target.closest ? event.target.closest("[data-worker]") : null;
+      const related = event.relatedTarget;
+      if (related && group && group.contains(related)) return;
+      tooltip.hidden = true;
+    });
+  });
+}
+
+function updateTooltipPosition(event) {
+  const tooltip = document.getElementById("routeTooltip");
+  if (!tooltip) return;
+  const offset = 12;
+  const width = tooltip.offsetWidth || 120;
+  const height = tooltip.offsetHeight || 48;
+  const left = event.clientX + offset + width > window.innerWidth
+    ? event.clientX - offset - width
+    : event.clientX + offset;
+  const top = event.clientY + offset + height > window.innerHeight
+    ? event.clientY - offset - height
+    : event.clientY + offset;
+  tooltip.style.left = `${left}px`;
+  tooltip.style.top = `${top}px`;
+}
+
 function initControls() {
   $("#playbackButton").addEventListener("click", togglePlayback);
   $("#resetPlaybackButton").addEventListener("click", restartReplay);
@@ -604,6 +661,7 @@ function init() {
     return;
   }
   initControls();
+  initRouteTooltip();
   initDetailPanels();
   renderOverview();
 }
