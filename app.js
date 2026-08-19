@@ -52,12 +52,12 @@ const scenarioDetails = {
 };
 
 const sourceByScenario = {
-  area_blocked: { dir: "area_blocked", baselineRun: "#1_20260603_143927" },
-  mid_path_visiting: { dir: "mid_path_visiting", baselineRun: "#1_20260603_143927" },
-  priority_area: { dir: "priority_area", baselineRun: "#1_20260603_143927" },
-  "high-crime": { dir: "high_crime", baselineRun: "#6_20260603_152041" },
-  "land-use": { dir: "land_use", baselineRun: "#1_20260603_143927" },
-  "low-economic": { dir: "low_economic", baselineRun: "#3_20260603_150029" },
+  area_blocked: { dir: "area_blocked", baselineRun: "case-1_20260603_143927" },
+  mid_path_visiting: { dir: "mid_path_visiting", baselineRun: "case-1_20260603_143927" },
+  priority_area: { dir: "priority_area", baselineRun: "case-1_20260603_143927" },
+  "high-crime": { dir: "high_crime", baselineRun: "case-6_20260603_152041" },
+  "land-use": { dir: "land_use", baselineRun: "case-1_20260603_143927" },
+  "low-economic": { dir: "low_economic", baselineRun: "case-3_20260603_150029" },
 };
 
 function $(selector) {
@@ -91,7 +91,7 @@ async function getScenarioResult(scenario) {
 
   const [refinementResult, baselineRun, gridInfo] = await Promise.all([
     fetchJson(`data/${source.dir}/result.json`),
-    fetchJson(`data/baseline/${encodeURIComponent(source.baselineRun)}/result.json`),
+    fetchJson(`data/baseline/${source.baselineRun}/result.json`),
     getGridInfo(),
   ]);
   if (refinementResult.problem_idx !== baselineRun.problem_idx) {
@@ -106,7 +106,7 @@ async function getScenarioResult(scenario) {
 function getOverview() {
   if (!overviewPromise) {
     const source = sourceByScenario.area_blocked;
-    overviewPromise = fetchJson(`data/baseline/${encodeURIComponent(source.baselineRun)}/result.json`);
+    overviewPromise = fetchJson(`data/baseline/${source.baselineRun}/result.json`);
   }
   return overviewPromise;
 }
