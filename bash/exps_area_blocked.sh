@@ -13,7 +13,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 DATASETS=("T-Drive")
-SIZES=("medium" "large")
+SIZES=("Small" "medium" "large")
 
 PROBLEM_NUM=10
 RESUME_NUM=0
