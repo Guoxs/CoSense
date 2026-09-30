@@ -574,6 +574,9 @@ function togglePlayback() {
 
 function initRouteTooltip() {
   let tooltip = document.getElementById("routeTooltip");
+  let suppressUntilPointerMoves = false;
+  let lastPointerPosition = null;
+  let activeMap = null;
   if (!tooltip) {
     tooltip = document.createElement("div");
     tooltip.id = "routeTooltip";
@@ -581,14 +584,59 @@ function initRouteTooltip() {
     tooltip.hidden = true;
     document.body.appendChild(tooltip);
   }
+  const hideTooltip = () => {
+    activeMap = null;
+    tooltip.hidden = true;
+  };
+  const isMapInViewport = (map) => {
+    const rect = map.getBoundingClientRect();
+    return rect.bottom > 0 && rect.right > 0 && rect.top < window.innerHeight && rect.left < window.innerWidth;
+  };
+  const dismissForScroll = () => {
+    suppressUntilPointerMoves = true;
+    hideTooltip();
+  };
+  // `scroll` does not bubble, so listen on both roots. This also covers pages
+  // whose scrolling element changes with responsive layout.
+  window.addEventListener("scroll", dismissForScroll, { capture: true, passive: true });
+  document.addEventListener("scroll", dismissForScroll, { capture: true, passive: true });
+  window.addEventListener("resize", hideTooltip, { passive: true });
+  document.getElementById("demo")?.addEventListener("pointerleave", () => {
+    hideTooltip();
+  });
+  const pointerMoved = (event) => {
+    const moved = !lastPointerPosition
+      || event.clientX !== lastPointerPosition.x
+      || event.clientY !== lastPointerPosition.y;
+    lastPointerPosition = { x: event.clientX, y: event.clientY };
+    if (moved) suppressUntilPointerMoves = false;
+    return moved;
+  };
+
   const maps = ["defaultTrajectory", "instructionTrajectory"];
+  if ("IntersectionObserver" in window) {
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (activeMap === entry.target && !entry.isIntersecting) hideTooltip();
+      });
+    });
+    maps.forEach((id) => {
+      const map = document.getElementById(id);
+      if (map) observer.observe(map);
+    });
+  }
   maps.forEach((id) => {
     const map = document.getElementById(id);
     if (!map) return;
     map.addEventListener("pointerover", (event) => {
+      const moved = pointerMoved(event);
+      if (!isMapInViewport(map) || (suppressUntilPointerMoves && !moved)) {
+        hideTooltip();
+        return;
+      }
       const group = event.target.closest ? event.target.closest("[data-worker]") : null;
       if (!group || !map.contains(group)) {
-        tooltip.hidden = true;
+        hideTooltip();
         return;
       }
       const workerId = group.getAttribute("data-worker");
@@ -596,16 +644,23 @@ function initRouteTooltip() {
       const color = group.getAttribute("data-color") || "#7d8da4";
       tooltip.innerHTML = `<strong><i class="route-tooltip-swatch" style="background:${color}"></i>P${displayParticipantId(workerId)}</strong><span>${side === "baseline" ? "Default route" : "Refined route"}</span>`;
       tooltip.hidden = false;
+      activeMap = map;
       updateTooltipPosition(event, map);
     });
     map.addEventListener("pointermove", (event) => {
+      const moved = pointerMoved(event);
+      if (suppressUntilPointerMoves && !moved) return;
+      if (!isMapInViewport(map)) {
+        hideTooltip();
+        return;
+      }
       if (!tooltip.hidden) updateTooltipPosition(event, map);
     });
     map.addEventListener("pointerout", (event) => {
       const group = event.target.closest ? event.target.closest("[data-worker]") : null;
       const related = event.relatedTarget;
       if (related && group && group.contains(related)) return;
-      tooltip.hidden = true;
+      hideTooltip();
     });
   });
 }
@@ -616,12 +671,16 @@ function updateTooltipPosition(event) {
   const offset = 12;
   const width = tooltip.offsetWidth || 120;
   const height = tooltip.offsetHeight || 48;
-  const left = event.clientX + offset + width > window.innerWidth
-    ? event.clientX - offset - width
-    : event.clientX + offset;
-  const top = event.clientY + offset + height > window.innerHeight
-    ? event.clientY - offset - height
-    : event.clientY + offset;
+  const pointerX = event.pageX;
+  const pointerY = event.pageY;
+  const viewportRight = window.scrollX + window.innerWidth;
+  const viewportBottom = window.scrollY + window.innerHeight;
+  const left = pointerX + offset + width > viewportRight
+    ? pointerX - offset - width
+    : pointerX + offset;
+  const top = pointerY + offset + height > viewportBottom
+    ? pointerY - offset - height
+    : pointerY + offset;
   tooltip.style.left = `${left}px`;
   tooltip.style.top = `${top}px`;
 }
