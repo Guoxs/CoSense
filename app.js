@@ -653,16 +653,34 @@ function initDetailPanels() {
       button.setAttribute("aria-expanded", String(willShow));
     });
   });
+
+  document.querySelectorAll(".detail-tabs").forEach((tabList) => {
+    tabList.addEventListener("click", (event) => {
+      const button = event.target.closest(".detail-tab");
+      if (!button || !tabList.contains(button)) return;
+
+      const content = tabList.closest(".details-content");
+      const target = document.getElementById(button.dataset.tabTarget);
+      if (!content || !target || !content.contains(target)) return;
+
+      tabList.querySelectorAll(".detail-tab").forEach((tab) => {
+        tab.classList.toggle("active", tab === button);
+      });
+      content.querySelectorAll(".detail-pane").forEach((pane) => {
+        pane.classList.toggle("active", pane === target);
+      });
+    });
+  });
 }
 
 function init() {
+  initDetailPanels();
   if (!demoData?.scenarios?.length) {
     $("#scenarioTitle").textContent = "Demo data is unavailable";
     return;
   }
   initControls();
   initRouteTooltip();
-  initDetailPanels();
   renderOverview();
 }
 
