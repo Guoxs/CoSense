@@ -714,6 +714,12 @@ function initDetailPanels() {
   });
 
   document.querySelectorAll(".detail-tabs").forEach((tabList) => {
+    const tabs = tabList.querySelectorAll(".detail-tab");
+    tabs.forEach((tab) => {
+      tab.setAttribute("aria-controls", tab.dataset.tabTarget);
+      tab.setAttribute("aria-pressed", String(tab.classList.contains("active")));
+    });
+
     tabList.addEventListener("click", (event) => {
       const button = event.target.closest(".detail-tab");
       if (!button || !tabList.contains(button)) return;
@@ -722,8 +728,9 @@ function initDetailPanels() {
       const target = document.getElementById(button.dataset.tabTarget);
       if (!content || !target || !content.contains(target)) return;
 
-      tabList.querySelectorAll(".detail-tab").forEach((tab) => {
+      tabs.forEach((tab) => {
         tab.classList.toggle("active", tab === button);
+        tab.setAttribute("aria-pressed", String(tab === button));
       });
       content.querySelectorAll(".detail-pane").forEach((pane) => {
         pane.classList.toggle("active", pane === target);
