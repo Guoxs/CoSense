@@ -35,8 +35,8 @@ const scenarioDetails = {
     legendColor: "#00A087",
   },
   "high-crime": {
-    description: "Increase sensing in high-crime areas.",
-    legendText: "high-crime target cells",
+    description: "Increase sensing in high-risk areas.",
+    legendText: "high-risk target cells",
     legendColor: "#9C2C3A",
   },
   "land-use": {
@@ -143,7 +143,7 @@ function getSelectionRule(gridType) {
   }
   if (gridType === "high_crime") {
     return {
-      label: "refined route increases high-crime target visits",
+      label: "refined route increases high-risk target visits",
       matches: (item) => item.refinedHits > item.baselineHits,
       rank: (item) => (item.refinedHits - item.baselineHits) * 100 + item.score,
     };
