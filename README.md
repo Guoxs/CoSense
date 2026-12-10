@@ -1,4 +1,4 @@
-# Coordinating Participatory Sensing in Cities with Large Language Model Agents
+# Coordinatied Participatory Sensing in Cities with Large Language Model Agents
 
 🌐 **Project Page**: https://guoxs.github.io/CoSense/
 
@@ -246,8 +246,8 @@ If you use this code, please cite our paper:
 
 ```bibtex
 @article{cosense2026,
-  title={Coordinating Participatory Sensing in Cities with Large Language Model Agents},
-  author={Xusen Guo, Mingxing Peng, Jun Ma, Long Chen, Yuxuan Liang},
+  title={Coordinated Participatory Sensing in Cities with Large Language Model Agents},
+  author={Xusen Guo, Mingxing Peng, Hai Yang, Fan Zhang, Flora Salim, Jun Ma, and Yuxuan Liang*},
   journal={},
   year={2026}
 }
