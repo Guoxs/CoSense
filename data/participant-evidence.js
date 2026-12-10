@@ -53,17 +53,17 @@ window.MAPUS_PARTICIPANT_EVIDENCE = {
   },
   high_crime: {
     fallback: {
-      title: "I increased high-crime sensing",
-      detail: "I use nearby high-crime cells only when they fit within my route slack and do not violate my origin, destination, speed, or local-movement constraints.",
+      title: "I increased high-risk sensing",
+      detail: "I use nearby high-risk cells only when they fit within my route slack and do not violate my origin, destination, speed, or local-movement constraints.",
     },
     participants: {
       "10102-20080206": {
-        title: "I added nearby high-crime observations",
-        detail: "I travel from (7, 12) to (10, 15), while the new request asks me to collect more data in high-crime areas. My shortest trip leaves seven residual steps, so I do not make a long diversion toward distant industrial locations. Instead, I add short, feasible deviations through nearby high-crime cells such as (7, 11) and (8, 10), then reconnect to my destination corridor. This gives me extra high-crime observations while staying close to my industrial-area preference and within the time and speed limits.",
+        title: "I added nearby high-risk observations",
+        detail: "I travel from (7, 12) to (10, 15), while the new request asks me to collect more data in high-risk areas. My shortest trip leaves seven residual steps, so I do not make a long diversion toward distant industrial locations. Instead, I add short, feasible deviations through nearby high-risk cells such as (7, 11) and (8, 10), then reconnect to my destination corridor. This gives me extra high-risk observations while staying close to my industrial-area preference and within the time and speed limits.",
       },
       "5209-20080206": {
-        title: "I converted spare time into a high-crime visit",
-        detail: "I travel from (11, 12) at t=7 to (9, 12) at t=11, with two residual steps beyond the direct route. The high-crime request is compatible with my corridor because (9, 12) is itself a high-crime cell. I first proposed wider deviations through (9, 13) and (8, 10), but the feasibility check rejected the non-neighbour jumps. I repaired the plan to move stepwise through (10, 12) and (9, 12), then wait locally before my fixed arrival time. This preserves a valid four-neighbour route while turning the destination corridor into an additional high-crime sensing opportunity.",
+        title: "I converted spare time into a high-risk visit",
+        detail: "I travel from (11, 12) at t=7 to (9, 12) at t=11, with two residual steps beyond the direct route. The high-risk request is compatible with my corridor because (9, 12) is itself a high-risk cell. I first proposed wider deviations through (9, 13) and (8, 10), but the feasibility check rejected the non-neighbour jumps. I repaired the plan to move stepwise through (10, 12) and (9, 12), then wait locally before my fixed arrival time. This preserves a valid four-neighbour route while turning the destination corridor into an additional high-risk sensing opportunity.",
       },
     },
   },

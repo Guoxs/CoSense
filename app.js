@@ -35,8 +35,8 @@ const scenarioDetails = {
     legendColor: "#00A087",
   },
   "high-crime": {
-    description: "Increase sensing in high-crime areas.",
-    legendText: "high-crime target cells",
+    description: "Increase sensing in high-risk areas.",
+    legendText: "high-risk target cells",
     legendColor: "#9C2C3A",
   },
   "land-use": {
@@ -143,7 +143,7 @@ function getSelectionRule(gridType) {
   }
   if (gridType === "high_crime") {
     return {
-      label: "refined route increases high-crime target visits",
+      label: "refined route increases high-risk target visits",
       matches: (item) => item.refinedHits > item.baselineHits,
       rank: (item) => (item.refinedHits - item.baselineHits) * 100 + item.score,
     };
@@ -714,6 +714,12 @@ function initDetailPanels() {
   });
 
   document.querySelectorAll(".detail-tabs").forEach((tabList) => {
+    const tabs = tabList.querySelectorAll(".detail-tab");
+    tabs.forEach((tab) => {
+      tab.setAttribute("aria-controls", tab.dataset.tabTarget);
+      tab.setAttribute("aria-pressed", String(tab.classList.contains("active")));
+    });
+
     tabList.addEventListener("click", (event) => {
       const button = event.target.closest(".detail-tab");
       if (!button || !tabList.contains(button)) return;
@@ -722,8 +728,9 @@ function initDetailPanels() {
       const target = document.getElementById(button.dataset.tabTarget);
       if (!content || !target || !content.contains(target)) return;
 
-      tabList.querySelectorAll(".detail-tab").forEach((tab) => {
+      tabs.forEach((tab) => {
         tab.classList.toggle("active", tab === button);
+        tab.setAttribute("aria-pressed", String(tab === button));
       });
       content.querySelectorAll(".detail-pane").forEach((pane) => {
         pane.classList.toggle("active", pane === target);
